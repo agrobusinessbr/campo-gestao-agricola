@@ -1,38 +1,161 @@
 /* =========================================================================
    store.js — Camada de dados e REGRAS DE NEGÓCIO
    -------------------------------------------------------------------------
-   Nesta versão os dados ficam no navegador (localStorage).
-   INTEGRAÇÃO FUTURA (API/PostgreSQL): cada função marcada com
-   "// API:" indica o endpoint que deverá substituir a operação local.
+   Dois modos de armazenamento:
+   • Demonstração: dados fictícios salvos só neste navegador (localStorage).
+   • Google Planilhas: a planilha é o banco de dados. O Apps Script
+     (apps-script/Code.gs) recebe as gravações e valida saldo, permissões
+     e imutabilidade das movimentações.
+   As regras de negócio abaixo são as mesmas nos dois modos. A cada
+   alteração, save() calcula o que mudou e envia somente isso à planilha.
    ========================================================================= */
 (function () {
   const KEY = "campo_gestao_v3";
+  const K_URL = "campo_api_url", K_CHAVE = "campo_api_chave", K_CIENTES = "campo_cientes";
+  const COLECOES = ["fazendas", "unidades", "safras", "culturas", "talhoes", "planejamento", "fornecedores", "produtos", "lotes", "movimentacoes", "compras",
+    "ordens", "caderno", "compatibilidade", "testesCalda", "analises", "adubacoes", "receituarios", "maquinas", "implementos", "manutencoes", "abastecimentos",
+    "funcionarios", "tarefas", "lancamentos", "orcamento", "armazens", "colheitas", "contratos", "documentos", "auditoria"];
   let S = null;
 
   /* ---------------- utilidades ---------------- */
-  const uid = (p = "id") => p + "_" + Math.random().toString(36).slice(2, 9);
-  const today = () => new Date().toISOString().slice(0, 10);
+  const uid = (p = "id") => p + "_" + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 7);
+  const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const ls = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
 
-  function load() {
+  /* ---------------- modo e conexão ---------------- */
+  const R = { url: "", chave: "", snap: null, cfgSnap: null, rev: 0, enviando: false, pendente: false, timer: null, status: "local", ouvintes: [] };
+  const apiUrl = () => ls.get(K_URL) || (window.CAMPO_CONFIG || {}).apiUrl || "";
+  const remoto = () => !!R.url;
+  function setStatus(st, msg) { R.status = st; R.msg = msg || ""; R.ouvintes.forEach((f) => { try { f(st, msg); } catch (e) {} }); }
+
+  async function api(metodo, params, corpo) {
+    const u = new URL(R.url); Object.entries(params || {}).forEach(([k, v]) => u.searchParams.set(k, v));
+    let r;
     try {
-      const raw = localStorage.getItem(KEY);
+      r = metodo === "GET" ? await fetch(u.toString(), { redirect: "follow" })
+        : await fetch(u.toString(), { method: "POST", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(corpo) });
+    } catch (e) { throw new Error("Sem conexão com a planilha. Verifique a internet e a URL do App da Web."); }
+    let j;
+    try { j = await r.json(); } catch (e) { throw new Error("A URL não respondeu como a API do Campo. Confira se é a URL do App da Web (termina em /exec) e se o acesso está como “Qualquer pessoa”."); }
+    if (!j.ok) throw new Error(j.erro || "Erro na planilha.");
+    return j;
+  }
+
+  /* Inicialização: retorna "ok" ou "login" (precisa de URL/chave) */
+  async function init() {
+    R.url = apiUrl(); R.chave = ls.get(K_CHAVE) || "";
+    if (!R.url) { loadLocal(); setStatus("local"); return "ok"; }
+    if (!R.chave) return "login";
+    try { await carregarRemoto(); return "ok"; }
+    catch (e) { R.erroLogin = e.message; return "login"; }
+  }
+  async function conectar(url, chave) {
+    R.url = String(url || "").trim(); R.chave = String(chave || "").trim();
+    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(R.url)) { R.url = ""; throw new Error("Informe a URL do App da Web do Apps Script (https://script.google.com/…/exec)."); }
+    await carregarRemoto();
+    ls.set(K_URL, R.url); ls.set(K_CHAVE, R.chave);
+  }
+  function sair() { ls.set(K_CHAVE, null); location.reload(); }
+  function usarDemonstracao() { ls.set(K_URL, null); ls.set(K_CHAVE, null); location.reload(); }
+
+  async function carregarRemoto() {
+    setStatus("carregando");
+    const j = await api("GET", { action: "load", key: R.chave });
+    const cfg = j.config || {};
+    const novo = { version: 3, empresa: Object.assign({ nome: "", cnpj: "", unidadeArea: "ha" }, cfg.empresa || {}), cientes: [] };
+    // a planilha guarda do mais antigo ao mais recente; o sistema trabalha do mais recente ao mais antigo
+    COLECOES.forEach((c) => { novo[c] = (j.data[c] || []).slice().reverse(); });
+    const safraPadrao = (novo.safras.find((s) => s.status === "Em andamento") || novo.safras[0] || {}).id || "";
+    novo.config = { perfil: j.user.perfil, usuario: j.user.nome, safraAtiva: cfg.safraAtiva || safraPadrao, saldoInicialCaixa: Number(cfg.saldoInicialCaixa) || 0 };
+    try { novo.cientes = JSON.parse(ls.get(K_CIENTES) || "[]"); } catch (e) {}
+    S = novo; R.rev = j.rev || 0;
+    tirarFoto();
+    setStatus("salvo");
+  }
+  function tirarFoto() {
+    R.snap = {};
+    COLECOES.forEach((c) => { const m = {}; (S[c] || []).forEach((r) => { m[r.id] = JSON.stringify(r); }); R.snap[c] = m; });
+    R.cfgSnap = { safraAtiva: JSON.stringify(S.config.safraAtiva), saldoInicialCaixa: JSON.stringify(S.config.saldoInicialCaixa), empresa: JSON.stringify(S.empresa) };
+  }
+  /* Diferença entre o estado atual e o último estado confirmado pela planilha */
+  function diferencas() {
+    const ops = [];
+    COLECOES.forEach((c) => {
+      const snap = R.snap[c] || {}, vistos = {};
+      const atual = (S[c] || []).slice().reverse(); // envia do mais antigo ao mais recente (ordem das movimentações importa)
+      atual.forEach((r) => { vistos[r.id] = 1; const j = JSON.stringify(r); if (snap[r.id] !== j) ops.push({ t: "up", c, r: JSON.parse(j) }); });
+      Object.keys(snap).forEach((id) => { if (!vistos[id]) ops.push({ t: "del", c, id }); });
+    });
+    [["safraAtiva", S.config.safraAtiva], ["saldoInicialCaixa", S.config.saldoInicialCaixa], ["empresa", S.empresa]].forEach(([k, v]) => { if (R.cfgSnap[k] !== JSON.stringify(v)) ops.push({ t: "cfg", k, v }); });
+    return ops;
+  }
+  function aplicarFoto(ops) {
+    ops.forEach((o) => {
+      if (o.t === "up") R.snap[o.c][o.r.id] = JSON.stringify(o.r);
+      else if (o.t === "del") delete R.snap[o.c][o.id];
+      else R.cfgSnap[o.k] = JSON.stringify(o.v);
+    });
+  }
+  async function enviar() {
+    if (R.enviando) { R.pendente = true; return; }
+    const ops = diferencas();
+    if (!ops.length) { setStatus("salvo"); return; }
+    R.enviando = true; setStatus("salvando");
+    try {
+      const j = await api("POST", {}, { key: R.chave, ops });
+      aplicarFoto(ops); R.rev = j.rev || R.rev;
+      setStatus("salvo");
+    } catch (e) {
+      setStatus("erro", e.message);
+      if (window.UI) UI.toast("A planilha recusou a gravação: " + e.message + "\nOs dados foram recarregados da planilha.", "err");
+      try { await carregarRemoto(); if (window.App) App.render(); } catch (x) { setStatus("erro", x.message); }
+    } finally {
+      R.enviando = false;
+      if (R.pendente) { R.pendente = false; enviar(); }
+    }
+  }
+  /* Verifica se outra pessoa alterou a planilha */
+  async function verificarRev() {
+    if (!remoto() || R.enviando || R.status === "carregando") return false;
+    try { const j = await api("GET", { action: "rev", key: R.chave }); return j.rev !== R.rev && !diferencas().length ? true : false; } catch (e) { return false; }
+  }
+  async function recarregar() { await carregarRemoto(); }
+
+  function loadLocal() {
+    try {
+      const raw = ls.get(KEY);
       if (raw) { S = JSON.parse(raw); if (S.version === 3) { defaults(); return; } }
     } catch (e) { /* armazenamento indisponível: segue com dados em memória */ }
     S = window.CAMPO_SEED();
     defaults();
     save();
   }
+  const load = loadLocal;
   function defaults() {
     S.cientes = S.cientes || [];
     if (S.config.saldoInicialCaixa == null) S.config.saldoInicialCaixa = 350000;
   }
   function save() {
-    // API: PUT /sync — na versão integrada cada operação chama seu endpoint próprio
+    if (remoto()) {
+      ls.set(K_CIENTES, JSON.stringify(S.cientes || []));
+      clearTimeout(R.timer); setStatus("salvando"); R.timer = setTimeout(enviar, 250);
+      return;
+    }
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
   }
   function reset() { S = window.CAMPO_SEED(); defaults(); save(); }
+  /* Importa os dados fictícios para a planilha (somente se ela estiver vazia de cadastros) */
+  function importarDemonstracao() {
+    const seed = window.CAMPO_SEED();
+    // unshift mantém a convenção "mais recente primeiro"; o envio sai do mais antigo ao mais recente (entradas antes das saídas)
+    COLECOES.forEach((c) => { const ids = new Set((S[c] || []).map((r) => r.id)); (seed[c] || []).forEach((r) => { if (!ids.has(r.id)) S[c].unshift(r); }); });
+    if (!S.config.safraAtiva) S.config.safraAtiva = seed.config.safraAtiva;
+    if (!S.config.saldoInicialCaixa) S.config.saldoInicialCaixa = 350000;
+    if (!S.empresa.nome) S.empresa = seed.empresa;
+    save();
+  }
 
   /* ---------------- perfis e permissões ----------------
      Proprietário: acesso total.
@@ -45,7 +168,7 @@
   /* ---------------- auditoria ---------------- */
   function audit(acao, colecao, id, antes, depois) {
     S.auditoria.unshift({ id: uid("au"), quando: new Date().toISOString(), usuario: user(), acao, colecao, registro: id, antes: antes || null, depois: depois || null });
-    if (S.auditoria.length > 800) S.auditoria.length = 800;
+    if (!remoto() && S.auditoria.length > 800) S.auditoria.length = 800; // na planilha a auditoria é integral
   }
 
   /* ---------------- CRUD genérico ---------------- */
@@ -319,6 +442,10 @@
 
   window.Store = {
     load, save, reset, uid, today, r2, clone,
+    init, conectar, sair, usarDemonstracao, recarregar, verificarRev, importarDemonstracao, remoto, apiUrl,
+    get conexao() { return { status: R.status, msg: R.msg, url: R.url, erroLogin: R.erroLogin }; },
+    aoMudarStatus: (f) => R.ouvintes.push(f),
+    pendentes: () => (remoto() && S ? diferencas().length : 0),
     get state() { return S; },
     list, get, create, update, remove, audit, can, user,
     saldoLote, saldoProduto, valorEstoque, criticos, movimentar, entrada, receberCompra,

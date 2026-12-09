@@ -39,7 +39,7 @@
       <aside class="side" id="side">
         <div class="brand"><div class="logo">${logoSVG()}</div><div><b>campo</b><small>Gestão Agrícola</small></div></div>
         <nav id="nav"></nav>
-        <div class="side-foot"><span class="demo-tag">${icon("info")} Dados fictícios de demonstração</span></div>
+        <div class="side-foot"><span class="demo-tag">${icon(Store.remoto() ? "layers" : "info")} ${Store.remoto() ? "Dados na Google Planilha" : "Dados fictícios de demonstração"}</span></div>
       </aside>
       <div class="scrim" id="scrim"></div>
       <div class="main">
@@ -47,11 +47,12 @@
           <button class="icon-btn only-m" id="menuBtn" aria-label="Abrir menu">${icon("menu")}</button>
           <div class="crumbs" id="crumbs"></div>
           <div class="top-r">
+            <span class="sync" id="sync" title=""></span>
             <button class="search-btn" id="busca">${icon("search")}<span>Buscar módulo…</span><kbd>Ctrl K</kbd></button>
             <div class="perfil" title="Perfil de acesso (simulação de permissões)">
               <div class="avatar">${esc(c.usuario.split(" ").map((p) => p[0]).slice(0, 2).join(""))}</div>
               <div class="perfil-t"><b>${esc(c.usuario)}</b>
-                <select id="perfilSel" aria-label="Perfil">${["Proprietário", "Gerente"].map((p) => `<option ${p === c.perfil ? "selected" : ""}>${p}</option>`).join("")}</select></div>
+                ${Store.remoto() ? `<span class="perfil-fixo">${esc(c.perfil)} · <button class="linkbtn" id="sair">Sair</button></span>` : `<select id="perfilSel" aria-label="Perfil">${["Proprietário", "Gerente"].map((p) => `<option ${p === c.perfil ? "selected" : ""}>${p}</option>`).join("")}</select>`}</div>
             </div>
           </div>
         </header>
@@ -59,11 +60,20 @@
       </div>`;
     document.getElementById("menuBtn").onclick = () => document.body.classList.toggle("nav-open");
     document.getElementById("scrim").onclick = () => document.body.classList.remove("nav-open");
-    document.getElementById("perfilSel").onchange = (e) => {
+    const sairB = document.getElementById("sair"); if (sairB) sairB.onclick = async () => { if (await confirmar("Sair do sistema neste navegador?", { ok: "Sair" })) Store.sair(); };
+    const ps = document.getElementById("perfilSel"); if (ps) ps.onchange = (e) => {
       Store.state.config.perfil = e.target.value; Store.audit("Troca de perfil", "config", "perfil", null, { perfil: e.target.value }); Store.save();
       toast("Perfil alterado para " + e.target.value + ". Permissões atualizadas.", "info"); render();
     };
     document.getElementById("busca").onclick = paletaBusca;
+    // indicador de gravação
+    const sync = document.getElementById("sync");
+    const pintar = (st, msg) => {
+      const m = { local: ["Demonstração · dados neste navegador", "mute"], carregando: ["Carregando planilha…", "info"], salvando: ["Salvando na planilha…", "info"], salvo: ["Salvo na planilha", "ok"], erro: ["Erro ao salvar", "bad"] }[st] || ["", "mute"];
+      sync.className = "sync s-" + m[1]; sync.innerHTML = `<i></i><span>${esc(m[0])}</span>`; sync.title = msg || m[0];
+    };
+    pintar(Store.conexao.status); Store.aoMudarStatus(pintar);
+    window.addEventListener("beforeunload", (e) => { if (["salvando"].includes(Store.conexao.status)) { e.preventDefault(); e.returnValue = ""; } });
     document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); paletaBusca(); } });
   }
   const logoSVG = () => `<svg viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#47785D"/><path d="M8 22c3-1 6-4 8-10 2 6 5 9 8 10" fill="none" stroke="#F5F7F3" stroke-width="2" stroke-linecap="round"/><path d="M16 12V8" stroke="#E9B978" stroke-width="2.2" stroke-linecap="round"/><path d="M7 25h18" stroke="#DCE9DF" stroke-width="2" stroke-linecap="round"/></svg>`;
@@ -254,12 +264,55 @@
   }
 
   /* ---------------- init ---------------- */
-  function init() {
-    Store.load();
+  async function init() {
+    document.getElementById("app").innerHTML = `<div class="boot">${logoSVG()}<p>Carregando…</p></div>`;
+    const r = await Store.init();
+    if (r === "login") return telaAcesso();
     shell();
     window.addEventListener("hashchange", render);
     render();
+    if (Store.remoto()) vigiarAlteracoes();
+  }
+
+  /* Verifica periodicamente se outra pessoa alterou a planilha e oferece atualizar */
+  function vigiarAlteracoes() {
+    const seg = Math.max(15, Number((window.CAMPO_CONFIG || {}).verificarAlteracoes) || 40);
+    const checar = async () => {
+      if (document.hidden || document.querySelector(".upd-bar")) return;
+      if (await Store.verificarRev()) {
+        const bar = document.createElement("div"); bar.className = "upd-bar";
+        bar.innerHTML = `${icon("history")}<span>Há alterações feitas por outra pessoa na planilha.</span><button class="btn sm primary">Atualizar agora</button>`;
+        bar.querySelector("button").onclick = async () => { bar.remove(); try { await Store.recarregar(); render(); toast("Dados atualizados."); } catch (e) { toast(e.message, "err"); } };
+        document.querySelector(".main").prepend(bar);
+      }
+    };
+    setInterval(checar, seg * 1000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) checar(); });
+  }
+
+  /* Tela de acesso (modo Google Planilhas) */
+  function telaAcesso() {
+    const c = Store.conexao;
+    document.getElementById("app").innerHTML = `<div class="login"><div class="login-card">
+      <div class="brand"><div class="logo">${logoSVG()}</div><div><b>campo</b><small>Gestão Agrícola</small></div></div>
+      <h1>Acessar o sistema</h1><p class="muted">Os dados ficam na Google Planilha da fazenda. Informe a chave de acesso recebida do proprietário.</p>
+      ${c.erroLogin ? `<div class="check bad">${icon("alert")}${esc(c.erroLogin)}</div>` : ""}
+      <form id="lf" class="form-grid one" novalidate>
+        <label class="field"><span>URL do App da Web (planilha)</span><input name="url" value="${esc(Store.apiUrl())}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+        <label class="field"><span>Chave de acesso</span><input name="chave" autocomplete="current-password" type="password" placeholder="Ex.: K7Q2M9XPTA"></label>
+        <button class="btn primary" type="submit">${icon("check")}Entrar</button>
+      </form>
+      <button class="btn ghost" id="demo">${icon("info")}Usar modo demonstração (sem planilha)</button>
+    </div></div>`;
+    const f = document.getElementById("lf");
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const b = f.querySelector("button"); b.disabled = true; b.classList.add("loading");
+      try { await Store.conectar(f.url.value, f.chave.value); location.hash = "#/dashboard"; location.reload(); }
+      catch (err) { toast(err.message, "err"); b.disabled = false; b.classList.remove("loading"); }
+    };
+    document.getElementById("demo").onclick = () => Store.usarDemonstracao();
   }
   window.App = { go, render, parse, pageHead, formModal, init, valorCampo, historicoAud, erroTela };
-  document.addEventListener("DOMContentLoaded", init);
+  document.addEventListener("DOMContentLoaded", () => { init().catch((e) => { document.getElementById("app").innerHTML = erroTela("Não foi possível iniciar", e.message); }); });
 })();

@@ -146,7 +146,7 @@
     const opt = (arr, v) => arr.map(([k, l]) => `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(l)}</option>`).join("");
     view.innerHTML = `
       <div class="page-h"><div class="page-ht"><div><h1>Visão geral</h1><p>${esc(fz ? fz.nome : "Todas as fazendas")} · ${esc(safra ? safra.nome : "Todas as safras")} · ${dt(P.ini)} a ${dt(P.fim)}</p></div>
-        <div class="page-act"><span class="demo-pill">${icon("info")}Dados fictícios</span></div></div></div>
+        <div class="page-act">${Store.remoto() ? "" : `<span class="demo-pill">${icon("info")}Dados fictícios</span>`}</div></div></div>
       <div class="filters card">
         <label>Fazenda<select data-df="fazenda">${opt([["", "Todas"]].concat(S().fazendas.map((f) => [f.id, f.nome])), DF.fazenda)}</select></label>
         <label>Safra<select data-df="safra">${opt([["", "Todas"]].concat(S().safras.map((f) => [f.id, f.nome])), DF.safra)}</select></label>
@@ -597,8 +597,8 @@
     modal({ title: ref("produtos", a) + " + " + ref("produtos", b), size: "md", body: UI.formHTML(fields, atual || { status: "Não avaliado" }),
       actions: [{ label: "Cancelar" }, { label: "Salvar", cls: "primary", onClick: (bd) => {
         const d = UI.readForm(bd, fields);
-        if (d.status === "Não avaliado") { if (atual) { S().compatibilidade = S().compatibilidade.filter((c) => c !== atual); Store.audit("Exclusão", "compatibilidade", atual.id, atual, null); Store.save(); } }
-        else if (atual) Store.update("compatibilidade", atual.id, d); else Store.create("compatibilidade", Object.assign({ a, b }, d));
+        // "Não avaliado" também fica registrado (com histórico), em vez de apagar a informação anterior
+        if (atual) Store.update("compatibilidade", atual.id, d); else if (d.status !== "Não avaliado") Store.create("compatibilidade", Object.assign({ a, b }, d));
         toast("Compatibilidade registrada."); App.render(); } }] });
   }
 

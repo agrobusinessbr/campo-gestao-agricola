@@ -521,8 +521,8 @@
     const c = S().config, e = S().empresa, pe = Store.can("config.empresa");
     view.innerHTML = App.pageHead("Configurações", "Preferências do sistema, perfil de acesso e dados da empresa.", "")
       + `<section class="grid-2"><div class="card"><h3 class="card-t">${icon("users")}Sessão e perfil</h3><form class="form-grid" id="fs" novalidate>
-          <label class="field"><span>Usuário</span><select name="usuario">${S().funcionarios.filter((f) => ["Proprietário", "Gerente", "Administrativo"].includes(f.perfil) || f.nome === c.usuario).map((f) => `<option ${f.nome === c.usuario ? "selected" : ""}>${esc(f.nome)}</option>`).join("")}</select></label>
-          <label class="field"><span>Perfil de acesso</span><select name="perfil">${["Proprietário", "Gerente"].map((p) => `<option ${p === c.perfil ? "selected" : ""}>${p}</option>`).join("")}</select></label>
+          <label class="field"><span>Usuário</span>${Store.remoto() ? `<input value="${esc(c.usuario)}" disabled><small class="help">Definido pela chave de acesso (aba “usuarios” da planilha).</small>` : `<select name="usuario">${S().funcionarios.filter((f) => ["Proprietário", "Gerente", "Administrativo"].includes(f.perfil) || f.nome === c.usuario).map((f) => `<option ${f.nome === c.usuario ? "selected" : ""}>${esc(f.nome)}</option>`).join("")}</select>`}</label>
+          <label class="field"><span>Perfil de acesso</span><select name="perfil" ${Store.remoto() ? "disabled" : ""}>${["Proprietário", "Gerente"].map((p) => `<option ${p === c.perfil ? "selected" : ""}>${p}</option>`).join("")}</select></label>
           <label class="field"><span>Safra ativa</span><select name="safraAtiva">${S().safras.map((s) => `<option value="${s.id}" ${s.id === c.safraAtiva ? "selected" : ""}>${esc(s.nome)}</option>`).join("")}</select></label>
           <label class="field"><span>Saldo inicial do fluxo de caixa (R$)</span><input type="number" step="0.01" name="saldoInicialCaixa" value="${c.saldoInicialCaixa}"></label>
           <div class="span-2"><button class="btn primary" type="submit">${icon("check")}Salvar preferências</button></div></form>
@@ -532,12 +532,29 @@
           <form class="form-grid" id="fe" novalidate><label class="field span-2"><span>Razão social</span><input name="nome" value="${esc(e.nome)}" ${pe ? "" : "disabled"}></label><label class="field"><span>CNPJ</span><input name="cnpj" value="${esc(e.cnpj)}" ${pe ? "" : "disabled"}></label>
           <label class="field"><span>Unidade de área</span><select name="unidadeArea" ${pe ? "" : "disabled"}><option>ha</option></select></label>${pe ? `<div class="span-2"><button class="btn" type="submit">Salvar dados</button></div>` : ""}</form></div>
           <div class="card"><h3 class="card-t">${icon("link")}Integrações previstas</h3><ul class="simple">
-            ${[["Banco de dados PostgreSQL / API REST", "store.js — funções marcadas com // API"], ["Previsão do tempo", "screens-ops.js — clima()"], ["Cotações (dólar, soja, milho)", "screens-ops.js — dolar() / Clima e mercado"], ["Mapas e imagens de satélite", "screens-gestao.js — Mapas e camadas"], ["Armazenamento de documentos", "modules.js — campos de arquivo"], ["Modelo de linguagem (assistente)", "screens-gestao.js — responder()"]].map(([a, b]) => `<li>${icon("info")}<span><b>${a}</b><small class="muted block">${b}</small></span></li>`).join("")}</ul></div>
-          <div class="card"><h3 class="card-t">${icon("alert")}Dados de demonstração</h3><p class="muted">Os dados ficam salvos neste navegador. Restaurar apaga tudo o que foi registrado e recarrega os dados fictícios.</p><button class="btn danger" id="reset">${icon("history")}Restaurar dados de demonstração</button></div></div></section>`;
+            ${[[Store.remoto() ? "Google Planilhas (em uso)" : "Google Planilhas (disponível)", "apps-script/Code.gs + js/store.js · migração futura para PostgreSQL"], ["Previsão do tempo", "screens-ops.js — clima()"], ["Cotações (dólar, soja, milho)", "screens-ops.js — dolar() / Clima e mercado"], ["Mapas e imagens de satélite", "screens-gestao.js — Mapas e camadas"], ["Armazenamento de documentos", "modules.js — campos de arquivo"], ["Modelo de linguagem (assistente)", "screens-gestao.js — responder()"]].map(([a, b]) => `<li>${icon("info")}<span><b>${a}</b><small class="muted block">${b}</small></span></li>`).join("")}</ul></div>
+          <div class="card"><h3 class="card-t">${icon("layers")}Banco de dados</h3>${Store.remoto() ? `
+            <div class="check ok">${icon("check")}<span>Conectado à Google Planilha como <b>${esc(c.usuario)}</b> (${esc(c.perfil)}).</span></div>
+            <p class="muted small">URL do App da Web: <code>${esc(Store.conexao.url.replace(/(macros\/s\/.{6}).+(.{6}\/exec)/, "$1…$2"))}</code></p>
+            <div class="btn-row"><button class="btn" id="reload">${icon("history")}Recarregar da planilha</button>${S().talhoes.length === 0 && Store.can("excluir") ? `<button class="btn" id="imp">${icon("upload")}Importar dados de demonstração</button>` : ""}<button class="btn ghost" id="sairDb">${icon("x")}Sair</button></div>
+            <p class="foot-note">Usuários e chaves de acesso ficam na aba <b>usuarios</b> da planilha. Cada pessoa usa a própria chave; o perfil (Proprietário ou Gerente) é definido lá.</p>`
+            : `<p class="muted">Modo demonstração: os dados ficam salvos só neste navegador. Conecte uma Google Planilha para que a equipe compartilhe os mesmos dados.</p>
+            <div class="btn-row"><button class="btn primary" id="con">${icon("link")}Conectar Google Planilha</button><button class="btn danger" id="reset">${icon("history")}Restaurar dados de demonstração</button></div>`}</div></div></section>`;
     view.querySelector("#fs").onsubmit = (ev) => { ev.preventDefault(); const f = new FormData(ev.target); const antes = Object.assign({}, c);
-      c.usuario = f.get("usuario"); c.perfil = f.get("perfil"); c.safraAtiva = f.get("safraAtiva"); c.saldoInicialCaixa = Number(f.get("saldoInicialCaixa")) || 0;
-      Store.audit("Edição", "config", "preferencias", antes, Object.assign({}, c)); Store.save(); toast("Preferências salvas."); App.init && document.getElementById("perfilSel") && (document.getElementById("perfilSel").value = c.perfil); location.reload(); };
+      if (!Store.remoto()) { c.usuario = f.get("usuario"); c.perfil = f.get("perfil"); }
+      c.safraAtiva = f.get("safraAtiva"); c.saldoInicialCaixa = Number(f.get("saldoInicialCaixa")) || 0;
+      Store.audit("Edição", "config", "preferencias", antes, Object.assign({}, c)); Store.save(); toast("Preferências salvas.");
+      if (Store.remoto()) App.render(); else setTimeout(() => location.reload(), 300); };
     view.querySelector("#fe").onsubmit = (ev) => { ev.preventDefault(); if (!Store.can("config.empresa")) return; const f = new FormData(ev.target); const antes = Object.assign({}, e); e.nome = f.get("nome"); e.cnpj = f.get("cnpj"); Store.audit("Edição", "empresa", "empresa", antes, Object.assign({}, e)); Store.save(); toast("Dados da empresa salvos."); };
+    const on = (id, fn) => { const el = view.querySelector(id); if (el) el.onclick = fn; };
+    on("#reload", async () => { try { await Store.recarregar(); toast("Dados recarregados da planilha."); App.render(); } catch (e) { toast(e.message, "err"); } });
+    on("#sairDb", () => Store.sair());
+    on("#imp", async () => { if (!(await confirmar("Importar os dados fictícios de demonstração para a planilha? Use apenas para testes: eles se misturam aos seus registros.", { ok: "Importar" }))) return; Store.importarDemonstracao(); toast("Enviando dados de demonstração para a planilha…", "info"); setTimeout(() => App.render(), 600); });
+    on("#con", () => modal({ title: "Conectar Google Planilha", size: "md",
+      body: `<div class="note">${icon("info")}<span>Siga o passo a passo do README (seção “Banco de dados no Google Planilhas”) para criar a planilha, instalar o Apps Script e obter a URL e a chave.</span></div>
+        <form class="form-grid one" novalidate><label class="field"><span>URL do App da Web</span><input name="url" placeholder="https://script.google.com/macros/s/…/exec"></label><label class="field"><span>Chave de acesso</span><input name="chave" type="password"></label></form>`,
+      actions: [{ label: "Cancelar" }, { label: "Conectar", cls: "primary", onClick: async (b) => { await Store.conectar(b.querySelector('[name="url"]').value, b.querySelector('[name="chave"]').value); toast("Conectado à planilha."); setTimeout(() => location.reload(), 400); } }] }));
+    if (!view.querySelector("#reset")) return;
     view.querySelector("#reset").onclick = async () => { if (!(await confirmar("Restaurar os dados de demonstração? Todos os registros feitos neste navegador serão apagados.", { perigo: true, ok: "Restaurar" }))) return; Store.reset(); toast("Dados restaurados."); setTimeout(() => location.reload(), 400); };
   };
 })();
