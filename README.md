@@ -6,8 +6,10 @@ HTML5, CSS3 e JavaScript puro, sem dependências externas. Todos os dados são *
 ## Como executar
 Abra `index.html` no navegador (duplo clique).
 
+Ou acesse pela internet (GitHub Pages): **https://agrobusinessbr.github.io/campo-gestao-agricola/**
+
 O sistema tem dois modos:
-- **Demonstração** (padrão): dados fictícios salvos só no navegador. Não precisa de internet.
+- **Demonstração**: botão *Conhecer o sistema* na tela de login. Dados fictícios salvos só no navegador de quem acessa.
 - **Google Planilhas**: a planilha da fazenda é o banco de dados, compartilhado pela equipe. Veja abaixo.
 
 ## Banco de dados no Google Planilhas
@@ -16,30 +18,36 @@ O sistema tem dois modos:
 1. Crie uma planilha em branco no Google Drive (ex.: "Campo — Fazenda Modelo").
 2. Menu **Extensões → Apps Script**. Apague o conteúdo do arquivo `Código.gs` e cole todo o conteúdo de [`apps-script/Code.gs`](apps-script/Code.gs). Salve.
 3. No seletor de funções, escolha **setup** e clique em **▶ Executar**. Autorize o acesso à planilha quando o Google pedir.
-   - O setup cria uma aba para cada cadastro, a aba `config` e a aba `usuarios`.
-   - A **chave de acesso do Proprietário** aparece no *Registro de execução* e também na aba `usuarios`.
+   - O setup cria uma aba para cada cadastro e as abas `config`, `usuarios` e `sessoes`.
+   - O acesso inicial aparece no *Registro de execução*: usuário **admin** e uma **senha provisória**.
 4. Clique em **Implantar → Nova implantação → tipo "App da Web"**:
    - *Executar como*: **Eu**
    - *Quem pode acessar*: **Qualquer pessoa**
    - Clique em **Implantar** e copie a **URL do App da Web** (termina em `/exec`).
 
-> O acesso "Qualquer pessoa" é necessário para o sistema conversar com a planilha. A proteção é feita pelas **chaves de acesso**: sem uma chave válida, a API não entrega nem grava nada.
+> O acesso "Qualquer pessoa" é necessário para o sistema conversar com a planilha. A proteção é feita pelo **login com usuário e senha**: sem uma sessão válida, a API não entrega nem grava nada.
 
 ### 2. Conectar o sistema
-Abra o sistema → **Administração → Configurações → Conectar Google Planilha**, informe a URL e a chave.
-Ou, para não precisar digitar a URL em cada aparelho, cole-a em `js/config.js` (`apiUrl`).
+Cole a URL em `js/config.js` (`apiUrl`). Assim a tela inicial pede só **usuário e senha**.
+Entre com **admin** e a senha provisória; o sistema pede para criar uma senha pessoal.
 
 Para começar com exemplos, use **Importar dados de demonstração** (aparece enquanto a planilha não tem talhões).
 
 ### 3. Equipe e perfis
-Na aba `usuarios`, cada linha é uma pessoa: `nome`, `perfil` (**Proprietário** ou **Gerente**), `chave` e `ativo` (sim/não).
-Para gerar uma chave nova, execute a função **gerarChave** no Apps Script e copie do registro. Para bloquear alguém, coloque `não` em `ativo`.
+Em **Administração → Usuários e acesso** (somente Proprietário):
+- **Novo usuário**: nome, login, perfil (**Proprietário** ou **Gerente**) e uma senha provisória. O sistema mostra a mensagem pronta para enviar (link, usuário e senha).
+- No primeiro acesso a pessoa cria a própria senha.
+- Para bloquear alguém, desmarque **Acesso ativo**. Para quem esqueceu a senha, preencha **Redefinir senha**.
+- Cada pessoa pode trocar a própria senha pelo link **Senha** no topo da tela.
+
+Segurança: as senhas ficam na planilha apenas como hash com sal; 5 tentativas erradas bloqueiam o usuário por 10 minutos; a sessão dura 30 dias no aparelho (botão **Sair** encerra).
+Perdeu a senha do admin? No Apps Script, execute **redefinirSenhaAdmin** e veja a nova senha provisória no registro.
 
 ### Regras garantidas pela planilha
 - Gravações com trava: duas pessoas não gravam ao mesmo tempo.
 - Saída e reserva de estoque só passam se o lote tiver saldo **na planilha** no momento da gravação.
 - Movimentações de estoque e auditoria não podem ser alteradas nem excluídas.
-- Somente o Proprietário exclui registros e altera os dados da empresa.
+- Somente o Proprietário exclui registros, altera os dados da empresa e gerencia usuários.
 - Se a planilha recusar uma gravação, o sistema avisa e recarrega os dados corretos.
 - Quando outra pessoa altera a planilha, o sistema mostra o aviso **Atualizar agora**.
 
