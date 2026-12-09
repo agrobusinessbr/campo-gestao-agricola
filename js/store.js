@@ -26,7 +26,9 @@
 
   /* ---------------- modo e conexão ---------------- */
   const R = { url: "", chave: "", snap: null, cfgSnap: null, rev: 0, enviando: false, pendente: false, timer: null, status: "local", ouvintes: [] };
+  const K_MODO = "campo_modo";
   const apiUrl = () => ls.get(K_URL) || (window.CAMPO_CONFIG || {}).apiUrl || "";
+  const urlAtiva = () => (ls.get(K_MODO) === "demo" ? "" : apiUrl());
   const remoto = () => !!R.url;
   function setStatus(st, msg) { R.status = st; R.msg = msg || ""; R.ouvintes.forEach((f) => { try { f(st, msg); } catch (e) {} }); }
 
@@ -45,24 +47,40 @@
 
   /* Inicialização: retorna "ok" ou "login" (precisa de URL/chave) */
   async function init() {
-    R.url = apiUrl(); R.chave = ls.get(K_CHAVE) || "";
+    R.url = urlAtiva(); R.chave = ls.get(K_CHAVE) || "";
     if (!R.url) { loadLocal(); setStatus("local"); return "ok"; }
     if (!R.chave) return "login";
     try { await carregarRemoto(); return "ok"; }
     catch (e) { R.erroLogin = e.message; return "login"; }
   }
-  async function conectar(url, chave) {
-    R.url = String(url || "").trim(); R.chave = String(chave || "").trim();
+  /* Login com usuário e senha: a API devolve um token de sessão (30 dias), guardado neste navegador */
+  async function conectar(url, usuario, senha) {
+    R.url = String(url || "").trim();
     if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(R.url)) { R.url = ""; throw new Error("Informe a URL do App da Web do Apps Script (https://script.google.com/…/exec)."); }
+    const j = await api("POST", {}, { action: "login", usuario: String(usuario || "").trim(), senha: String(senha || "") });
+    R.chave = j.token; ls.set(K_MODO, null);
+    ls.set(K_URL, R.url === ((window.CAMPO_CONFIG || {}).apiUrl || "") ? null : R.url); ls.set(K_CHAVE, R.chave);
     await carregarRemoto();
-    ls.set(K_URL, R.url); ls.set(K_CHAVE, R.chave);
   }
-  function sair() { ls.set(K_CHAVE, null); location.reload(); }
-  function usarDemonstracao() { ls.set(K_URL, null); ls.set(K_CHAVE, null); location.reload(); }
+  async function sair() {
+    try { if (R.url && R.chave) await api("POST", {}, { action: "logout", key: R.chave }); } catch (e) {}
+    ls.set(K_CHAVE, null); location.reload();
+  }
+  async function trocarSenha(atual, nova) {
+    const j = await api("POST", {}, { action: "senha", key: R.chave, atual, nova });
+    R.user = j.user; return j.user;
+  }
+  const listarUsuarios = async () => (await api("POST", {}, { action: "usuarios", key: R.chave })).usuarios;
+  const salvarUsuario = async (u) => (await api("POST", {}, { action: "salvarUsuario", key: R.chave, u })).usuarios;
+  function usarDemonstracao() { ls.set(K_CHAVE, null); ls.set(K_MODO, "demo"); location.hash = "#/dashboard"; location.reload(); }
+  function irParaLogin() { ls.set(K_MODO, null); location.reload(); }
 
   async function carregarRemoto() {
     setStatus("carregando");
-    const j = await api("GET", { action: "load", key: R.chave });
+    let j;
+    try { j = await api("GET", { action: "load", key: R.chave }); }
+    catch (e) { if (/Sessão expirada|desativado/i.test(e.message)) { ls.set(K_CHAVE, null); R.chave = ""; } throw e; }
+    R.user = j.user;
     const cfg = j.config || {};
     const novo = { version: 3, empresa: Object.assign({ nome: "", cnpj: "", unidadeArea: "ha" }, cfg.empresa || {}), cientes: [] };
     // a planilha guarda do mais antigo ao mais recente; o sistema trabalha do mais recente ao mais antigo
@@ -109,6 +127,7 @@
       setStatus("salvo");
     } catch (e) {
       setStatus("erro", e.message);
+      if (/Sessão expirada|desativado/i.test(e.message)) { ls.set(K_CHAVE, null); if (window.UI) UI.toast(e.message, "err"); setTimeout(() => location.reload(), 1500); return; }
       if (window.UI) UI.toast("A planilha recusou a gravação: " + e.message + "\nOs dados foram recarregados da planilha.", "err");
       try { await carregarRemoto(); if (window.App) App.render(); } catch (x) { setStatus("erro", x.message); }
     } finally {
@@ -161,7 +180,7 @@
      Proprietário: acesso total.
      Gerente: opera o dia a dia; não exclui registros, não vê rentabilidade,
      não edita orçamento nem dados da empresa. */
-  const NEGADO_GERENTE = ["excluir", "rentabilidade", "orcamento.editar", "config.empresa", "compras.aprovar"];
+  const NEGADO_GERENTE = ["excluir", "rentabilidade", "orcamento.editar", "config.empresa", "compras.aprovar", "usuarios.gerir"];
   const can = (acao) => !(S.config.perfil === "Gerente" && NEGADO_GERENTE.includes(acao));
   const user = () => S.config.usuario + " (" + S.config.perfil + ")";
 
@@ -442,8 +461,11 @@
 
   window.Store = {
     load, save, reset, uid, today, r2, clone,
-    init, conectar, sair, usarDemonstracao, recarregar, verificarRev, importarDemonstracao, remoto, apiUrl,
+    init, conectar, sair, usarDemonstracao, irParaLogin, temPlanilha: () => !!apiUrl(), recarregar, verificarRev, importarDemonstracao, remoto, apiUrl,
     get conexao() { return { status: R.status, msg: R.msg, url: R.url, erroLogin: R.erroLogin }; },
+    get usuarioAtual() { return R.user || null; },
+    precisaTrocarSenha: () => !!(R.user && R.user.trocarSenha),
+    trocarSenha, listarUsuarios, salvarUsuario,
     aoMudarStatus: (f) => R.ouvintes.push(f),
     pendentes: () => (remoto() && S ? diferencas().length : 0),
     get state() { return S; },

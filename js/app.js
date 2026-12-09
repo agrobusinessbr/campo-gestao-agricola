@@ -39,7 +39,7 @@
       <aside class="side" id="side">
         <div class="brand"><div class="logo">${logoSVG()}</div><div><b>campo</b><small>Gestão Agrícola</small></div></div>
         <nav id="nav"></nav>
-        <div class="side-foot"><span class="demo-tag">${icon(Store.remoto() ? "layers" : "info")} ${Store.remoto() ? "Dados na Google Planilha" : "Dados fictícios de demonstração"}</span></div>
+        <div class="side-foot"><span class="demo-tag">${icon(Store.remoto() ? "layers" : "info")} ${Store.remoto() ? "Dados na Google Planilha" : "Dados fictícios de demonstração"}</span>${!Store.remoto() && Store.temPlanilha() ? `<button class="btn primary sm entrar" id="irLogin">${icon("lock")}Entrar com usuário e senha</button>` : ""}</div>
       </aside>
       <div class="scrim" id="scrim"></div>
       <div class="main">
@@ -52,7 +52,7 @@
             <div class="perfil" title="Perfil de acesso (simulação de permissões)">
               <div class="avatar">${esc(c.usuario.split(" ").map((p) => p[0]).slice(0, 2).join(""))}</div>
               <div class="perfil-t"><b>${esc(c.usuario)}</b>
-                ${Store.remoto() ? `<span class="perfil-fixo">${esc(c.perfil)} · <button class="linkbtn" id="sair">Sair</button></span>` : `<select id="perfilSel" aria-label="Perfil">${["Proprietário", "Gerente"].map((p) => `<option ${p === c.perfil ? "selected" : ""}>${p}</option>`).join("")}</select>`}</div>
+                ${Store.remoto() ? `<span class="perfil-fixo">${esc(c.perfil)} · <button class="linkbtn" id="minhaSenha">Senha</button> · <button class="linkbtn" id="sair">Sair</button></span>` : `<select id="perfilSel" aria-label="Perfil">${["Proprietário", "Gerente"].map((p) => `<option ${p === c.perfil ? "selected" : ""}>${p}</option>`).join("")}</select>`}</div>
             </div>
           </div>
         </header>
@@ -60,6 +60,8 @@
       </div>`;
     document.getElementById("menuBtn").onclick = () => document.body.classList.toggle("nav-open");
     document.getElementById("scrim").onclick = () => document.body.classList.remove("nav-open");
+    const il = document.getElementById("irLogin"); if (il) il.onclick = () => Store.irParaLogin();
+    const ms = document.getElementById("minhaSenha"); if (ms) ms.onclick = () => Screens.alterarSenha();
     const sairB = document.getElementById("sair"); if (sairB) sairB.onclick = async () => { if (await confirmar("Sair do sistema neste navegador?", { ok: "Sair" })) Store.sair(); };
     const ps = document.getElementById("perfilSel"); if (ps) ps.onchange = (e) => {
       Store.state.config.perfil = e.target.value; Store.audit("Troca de perfil", "config", "perfil", null, { perfil: e.target.value }); Store.save();
@@ -268,6 +270,7 @@
     document.getElementById("app").innerHTML = `<div class="boot">${logoSVG()}<p>Carregando…</p></div>`;
     const r = await Store.init();
     if (r === "login") return telaAcesso();
+    if (Store.precisaTrocarSenha()) return telaNovaSenha();
     shell();
     window.addEventListener("hashchange", render);
     render();
@@ -290,29 +293,61 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) checar(); });
   }
 
-  /* Tela de acesso (modo Google Planilhas) */
+  /* Tela de acesso (modo Google Planilhas): usuário + senha */
   function telaAcesso() {
-    const c = Store.conexao;
+    const c = Store.conexao, urlFixa = (window.CAMPO_CONFIG || {}).apiUrl;
     document.getElementById("app").innerHTML = `<div class="login"><div class="login-card">
       <div class="brand"><div class="logo">${logoSVG()}</div><div><b>campo</b><small>Gestão Agrícola</small></div></div>
-      <h1>Acessar o sistema</h1><p class="muted">Os dados ficam na Google Planilha da fazenda. Informe a chave de acesso recebida do proprietário.</p>
+      <h1>Acessar o sistema</h1><p class="muted">Entre com o usuário e a senha fornecidos pelo proprietário da fazenda.</p>
       ${c.erroLogin ? `<div class="check bad">${icon("alert")}${esc(c.erroLogin)}</div>` : ""}
       <form id="lf" class="form-grid one" novalidate>
-        <label class="field"><span>URL do App da Web (planilha)</span><input name="url" value="${esc(Store.apiUrl())}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
-        <label class="field"><span>Chave de acesso</span><input name="chave" autocomplete="current-password" type="password" placeholder="Ex.: K7Q2M9XPTA"></label>
+        <label class="field"><span>Usuário</span><input name="usuario" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ex.: joao.pereira"></label>
+        <label class="field"><span>Senha</span><div class="pass"><input name="senha" type="password" autocomplete="current-password"><button type="button" class="icon-btn sm" id="ver" aria-label="Mostrar senha">${icon("eye")}</button></div></label>
+        <details class="conn" ${urlFixa ? "" : "open"}><summary>Conexão com a planilha</summary>
+          <label class="field"><span>URL do App da Web</span><input name="url" value="${esc(Store.apiUrl())}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label></details>
         <button class="btn primary" type="submit">${icon("check")}Entrar</button>
       </form>
-      <button class="btn ghost" id="demo">${icon("info")}Usar modo demonstração (sem planilha)</button>
+      <button class="btn ghost" id="demo">${icon("info")}Conhecer o sistema (demonstração, sem login)</button>
+      <p class="muted small center">Esqueceu a senha? Peça ao proprietário para redefinir em Usuários e acesso.</p>
     </div></div>`;
     const f = document.getElementById("lf");
+    document.getElementById("ver").onclick = () => { f.senha.type = f.senha.type === "password" ? "text" : "password"; };
     f.onsubmit = async (e) => {
       e.preventDefault();
-      const b = f.querySelector("button"); b.disabled = true; b.classList.add("loading");
-      try { await Store.conectar(f.url.value, f.chave.value); location.hash = "#/dashboard"; location.reload(); }
-      catch (err) { toast(err.message, "err"); b.disabled = false; b.classList.remove("loading"); }
+      if (!f.usuario.value.trim() || !f.senha.value) return toast("Informe usuário e senha.", "err");
+      const b = f.querySelector('button[type="submit"]'); b.disabled = true; b.classList.add("loading");
+      try { await Store.conectar(f.url.value, f.usuario.value, f.senha.value); location.hash = "#/dashboard"; location.reload(); }
+      catch (err) { toast(err.message, "err"); b.disabled = false; b.classList.remove("loading"); f.senha.value = ""; f.senha.focus(); }
     };
     document.getElementById("demo").onclick = () => Store.usarDemonstracao();
+    setTimeout(() => f.usuario.focus(), 50);
   }
+
+  /* Senha provisória: obriga a definir uma senha nova antes de usar o sistema */
+  function telaNovaSenha() {
+    const u = Store.usuarioAtual || {};
+    document.getElementById("app").innerHTML = `<div class="login"><div class="login-card">
+      <div class="brand"><div class="logo">${logoSVG()}</div><div><b>campo</b><small>Gestão Agrícola</small></div></div>
+      <h1>Defina sua senha</h1><p class="muted">Olá, ${esc(u.nome || "")}. Você entrou com uma senha provisória. Crie uma senha pessoal para continuar.</p>
+      <form id="nf" class="form-grid one" novalidate>
+        <label class="field"><span>Senha provisória (atual)</span><input name="atual" type="password" autocomplete="current-password"></label>
+        <label class="field"><span>Nova senha</span><input name="nova" type="password" autocomplete="new-password"><small class="help">Mínimo de 6 caracteres.</small></label>
+        <label class="field"><span>Repita a nova senha</span><input name="rep" type="password" autocomplete="new-password"></label>
+        <button class="btn primary" type="submit">${icon("check")}Salvar e entrar</button>
+      </form><button class="btn ghost" id="sairNs">Sair</button></div></div>`;
+    const f = document.getElementById("nf");
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (f.nova.value.length < 6) return toast("A senha precisa ter pelo menos 6 caracteres.", "err");
+      if (f.nova.value !== f.rep.value) return toast("As senhas não conferem.", "err");
+      const b = f.querySelector("button"); b.disabled = true; b.classList.add("loading");
+      try { await Store.trocarSenha(f.atual.value, f.nova.value); toast("Senha definida."); location.reload(); }
+      catch (err) { toast(err.message, "err"); b.disabled = false; b.classList.remove("loading"); }
+    };
+    document.getElementById("sairNs").onclick = () => Store.sair();
+    setTimeout(() => f.atual.focus(), 50);
+  }
+
   window.App = { go, render, parse, pageHead, formModal, init, valorCampo, historicoAud, erroTela };
   document.addEventListener("DOMContentLoaded", () => { init().catch((e) => { document.getElementById("app").innerHTML = erroTela("Não foi possível iniciar", e.message); }); });
 })();

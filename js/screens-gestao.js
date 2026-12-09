@@ -537,7 +537,8 @@
             <div class="check ok">${icon("check")}<span>Conectado à Google Planilha como <b>${esc(c.usuario)}</b> (${esc(c.perfil)}).</span></div>
             <p class="muted small">URL do App da Web: <code>${esc(Store.conexao.url.replace(/(macros\/s\/.{6}).+(.{6}\/exec)/, "$1…$2"))}</code></p>
             <div class="btn-row"><button class="btn" id="reload">${icon("history")}Recarregar da planilha</button>${S().talhoes.length === 0 && Store.can("excluir") ? `<button class="btn" id="imp">${icon("upload")}Importar dados de demonstração</button>` : ""}<button class="btn ghost" id="sairDb">${icon("x")}Sair</button></div>
-            <p class="foot-note">Usuários e chaves de acesso ficam na aba <b>usuarios</b> da planilha. Cada pessoa usa a própria chave; o perfil (Proprietário ou Gerente) é definido lá.</p>`
+            <div class="btn-row"><button class="btn" id="minhaSenha2">${icon("lock")}Alterar minha senha</button>${Store.can("usuarios.gerir") ? `<a class="btn" href="#/usuarios">${icon("users")}Usuários e acesso</a>` : ""}</div>
+            <p class="foot-note">Cada pessoa entra com o próprio usuário e senha. O proprietário cria os acessos em Administração → Usuários e acesso.</p>`
             : `<p class="muted">Modo demonstração: os dados ficam salvos só neste navegador. Conecte uma Google Planilha para que a equipe compartilhe os mesmos dados.</p>
             <div class="btn-row"><button class="btn primary" id="con">${icon("link")}Conectar Google Planilha</button><button class="btn danger" id="reset">${icon("history")}Restaurar dados de demonstração</button></div>`}</div></div></section>`;
     view.querySelector("#fs").onsubmit = (ev) => { ev.preventDefault(); const f = new FormData(ev.target); const antes = Object.assign({}, c);
@@ -552,9 +553,72 @@
     on("#imp", async () => { if (!(await confirmar("Importar os dados fictícios de demonstração para a planilha? Use apenas para testes: eles se misturam aos seus registros.", { ok: "Importar" }))) return; Store.importarDemonstracao(); toast("Enviando dados de demonstração para a planilha…", "info"); setTimeout(() => App.render(), 600); });
     on("#con", () => modal({ title: "Conectar Google Planilha", size: "md",
       body: `<div class="note">${icon("info")}<span>Siga o passo a passo do README (seção “Banco de dados no Google Planilhas”) para criar a planilha, instalar o Apps Script e obter a URL e a chave.</span></div>
-        <form class="form-grid one" novalidate><label class="field"><span>URL do App da Web</span><input name="url" placeholder="https://script.google.com/macros/s/…/exec"></label><label class="field"><span>Chave de acesso</span><input name="chave" type="password"></label></form>`,
-      actions: [{ label: "Cancelar" }, { label: "Conectar", cls: "primary", onClick: async (b) => { await Store.conectar(b.querySelector('[name="url"]').value, b.querySelector('[name="chave"]').value); toast("Conectado à planilha."); setTimeout(() => location.reload(), 400); } }] }));
+        <form class="form-grid one" novalidate><label class="field"><span>URL do App da Web</span><input name="url" value="${esc(Store.apiUrl())}" placeholder="https://script.google.com/macros/s/…/exec"></label><label class="field"><span>Usuário</span><input name="usuario" autocapitalize="none"></label><label class="field"><span>Senha</span><input name="senha" type="password"></label></form>`,
+      actions: [{ label: "Cancelar" }, { label: "Conectar", cls: "primary", onClick: async (b) => { await Store.conectar(b.querySelector('[name="url"]').value, b.querySelector('[name="usuario"]').value, b.querySelector('[name="senha"]').value); toast("Conectado à planilha."); setTimeout(() => location.reload(), 400); } }] }));
+    on("#minhaSenha2", () => Screens.alterarSenha());
     if (!view.querySelector("#reset")) return;
     view.querySelector("#reset").onclick = async () => { if (!(await confirmar("Restaurar os dados de demonstração? Todos os registros feitos neste navegador serão apagados.", { perigo: true, ok: "Restaurar" }))) return; Store.reset(); toast("Dados restaurados."); setTimeout(() => location.reload(), 400); };
+  };
+
+  /* =======================================================================
+     USUÁRIOS E ACESSO (Proprietário) — login e senha de cada pessoa
+     ======================================================================= */
+  Screens.alterarSenha = function () {
+    if (!Store.remoto()) return toast("Senhas existem quando o sistema está conectado à planilha.", "info");
+    modal({ title: "Alterar minha senha", size: "sm",
+      body: `<form class="form-grid one" novalidate><label class="field"><span>Senha atual</span><input name="atual" type="password" autocomplete="current-password"></label>
+        <label class="field"><span>Nova senha</span><input name="nova" type="password" autocomplete="new-password"><small class="help">Mínimo de 6 caracteres.</small></label>
+        <label class="field"><span>Repita a nova senha</span><input name="rep" type="password" autocomplete="new-password"></label></form>`,
+      actions: [{ label: "Cancelar" }, { label: "Salvar senha", cls: "primary", onClick: async (b) => {
+        const v = (n) => b.querySelector(`[name="${n}"]`).value;
+        if (v("nova").length < 6) throw new Error("A senha precisa ter pelo menos 6 caracteres.");
+        if (v("nova") !== v("rep")) throw new Error("As senhas não conferem.");
+        await Store.trocarSenha(v("atual"), v("nova")); toast("Senha alterada.");
+      } }] });
+  };
+  const senhaAleatoria = () => { const a = "abcdefghjkmnpqrstuvwxyz23456789"; let s = ""; const r = new Uint32Array(8); crypto.getRandomValues(r); r.forEach((x) => s += a[x % a.length]); return s; };
+  function formUsuario(u, aoSalvar) {
+    const novo = !u;
+    modal({ title: novo ? "Novo usuário" : "Editar " + u.nome, size: "md",
+      body: `${novo ? `<div class="note">${icon("info")}<span>Defina uma senha provisória e envie para a pessoa junto com o link do sistema. No primeiro acesso ela cria a própria senha.</span></div>` : ""}
+        <form class="form-grid" novalidate>
+          <label class="field span-2"><span>Nome <i class="req">*</i></span><input name="nome" value="${esc(u ? u.nome : "")}"></label>
+          <label class="field"><span>Usuário (login) <i class="req">*</i></span><input name="usuario" value="${esc(u ? u.usuario : "")}" autocapitalize="none" spellcheck="false" placeholder="ex.: joao.pereira"><small class="help">Letras minúsculas, números, ponto ou hífen.</small></label>
+          <label class="field"><span>Perfil <i class="req">*</i></span><select name="perfil">${["Gerente", "Proprietário"].map((p) => `<option ${u && u.perfil === p ? "selected" : ""}>${p}</option>`).join("")}</select></label>
+          <label class="field span-2"><span>${novo ? "Senha provisória" : "Redefinir senha (opcional)"} ${novo ? '<i class="req">*</i>' : ""}</span>
+            <div class="inline"><input name="senha" type="text" autocomplete="off" value="${novo ? senhaAleatoria() : ""}" placeholder="${novo ? "" : "deixe em branco para manter"}"><button type="button" class="btn sm" id="ger">Gerar</button></div>
+            <small class="help">${novo ? "A pessoa troca no primeiro acesso." : "Se preenchida, vira senha provisória e encerra as sessões abertas da pessoa."}</small></label>
+          ${novo ? "" : `<label class="chk span-2"><input type="checkbox" name="ativo" ${u.ativo ? "checked" : ""}><i></i>Acesso ativo</label>`}
+        </form>`,
+      onOpen: (b) => { b.querySelector("#ger").onclick = () => { b.querySelector('[name="senha"]').value = senhaAleatoria(); }; },
+      actions: [{ label: "Cancelar" }, { label: novo ? "Criar usuário" : "Salvar", cls: "primary", onClick: async (b) => {
+        const v = (n) => b.querySelector(`[name="${n}"]`);
+        const d = { nome: v("nome").value.trim(), usuario: v("usuario").value.trim().toLowerCase(), perfil: v("perfil").value, senha: v("senha").value.trim() || undefined, ativo: novo ? true : v("ativo").checked };
+        if (!novo) d.usuarioOriginal = u.usuario;
+        if (!d.nome) throw new Error("Informe o nome.");
+        if (novo && !d.senha) throw new Error("Defina a senha provisória.");
+        const lista = await Store.salvarUsuario(d);
+        Store.audit(novo ? "Criação de usuário" : "Edição de usuário", "usuarios", d.usuario, null, { nome: d.nome, perfil: d.perfil, ativo: d.ativo, senhaRedefinida: !!d.senha }); Store.save();
+        if (d.senha) modal({ title: "Acesso de " + d.nome, size: "sm", body: `<p>Envie para a pessoa:</p><pre class="json">Link: ${esc(location.origin + location.pathname)}\nUsuário: ${esc(d.usuario)}\nSenha provisória: ${esc(d.senha)}</pre><p class="muted small">Ela vai criar a própria senha no primeiro acesso.</p>`,
+          actions: [{ label: "Copiar", icon: "upload", onClick: () => { try { navigator.clipboard.writeText(`Acesso ao Campo — Gestão Agrícola\nLink: ${location.origin + location.pathname}\nUsuário: ${d.usuario}\nSenha provisória: ${d.senha}`); toast("Copiado."); } catch (e) { toast("Não foi possível copiar.", "err"); } return false; } }, { label: "Fechar", cls: "primary" }] });
+        else toast("Usuário salvo.");
+        aoSalvar(lista);
+      } }] });
+  }
+  Screens.usuarios = function (view) {
+    view.innerHTML = App.pageHead("Usuários e acesso", "Quem pode entrar no sistema, com qual perfil. Senhas ficam criptografadas na planilha.", Store.remoto() ? `<button class="btn primary" id="nu">${icon("plus")}Novo usuário</button>` : "");
+    if (!Store.remoto()) { view.innerHTML += `<div class="state">${icon("lock")}<h2>Disponível com a planilha conectada</h2><p>No modo demonstração não há login. Conecte a Google Planilha em Configurações para cadastrar usuários e senhas.</p><a class="btn" href="#/config">Ir para Configurações</a></div>`; return; }
+    const box = document.createElement("div"); box.className = "card flush"; box.innerHTML = `<div class="pad">${UI.emptyState("Carregando usuários…")}</div>`; view.appendChild(box);
+    const desenhar = (lista) => {
+      box.innerHTML = table([
+        { label: "Nome", render: (u) => `<b>${esc(u.nome)}</b>${u.usuario === (Store.usuarioAtual || {}).usuario ? ' <span class="muted small">(você)</span>' : ""}` },
+        { label: "Usuário", render: (u) => `<code>${esc(u.usuario)}</code>` },
+        { label: "Perfil", render: (u) => esc(u.perfil) },
+        { label: "Situação", render: (u) => (u.ativo ? badge("Ativo") : badge("Inativo")) + (u.trocarSenha ? '<span class="tag-prov">senha provisória</span>' : "") },
+      ], lista, { onRow: (u) => formUsuario(u, desenhar), empty: "Nenhum usuário." })
+      + `<p class="foot-note pad">Toque em um usuário para editar, bloquear ou redefinir a senha. Perfis: <b>Proprietário</b> (acesso total) e <b>Gerente</b> (operação do dia a dia).</p>`;
+    };
+    view.querySelector("#nu").onclick = () => formUsuario(null, desenhar);
+    Store.listarUsuarios().then(desenhar).catch((e) => { box.innerHTML = `<div class="state err">${icon("alert")}<h2>Não foi possível carregar</h2><p>${esc(e.message)}</p></div>`; });
   };
 })();

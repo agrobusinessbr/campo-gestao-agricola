@@ -77,6 +77,7 @@
     { grupo: "Administração", itens: [
       { key: "documentos", label: "Documentos", icon: "file" },
       { key: "relatorios", label: "Relatórios", icon: "report" },
+      { key: "usuarios", label: "Usuários e acesso", icon: "lock", perm: "usuarios.gerir" },
       { key: "auditoria", label: "Auditoria", icon: "shield" },
       { key: "config", label: "Configurações", icon: "gear" },
     ] },
