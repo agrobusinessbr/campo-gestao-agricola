@@ -7,7 +7,7 @@
    sem editar este arquivo.
    ========================================================================= */
 window.CAMPO_CONFIG = {
-  apiUrl: "",
+  apiUrl: "https://script.google.com/macros/s/AKfycbyge6t9hlp4XgBE_QwLQs8briditgUM1g4G9MsNH8xswUfLYFfi12Z1daWpRKboGEOi8Q/exec",
   /* intervalo (segundos) para verificar alterações feitas por outras pessoas */
   verificarAlteracoes: 40,
 };
